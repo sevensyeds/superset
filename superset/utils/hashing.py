@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import warnings
 from typing import Any, Callable, Literal, Optional
 
 from flask import current_app
@@ -26,13 +27,33 @@ from superset.utils import json
 
 logger = logging.getLogger(__name__)
 
+# Module-level flag so the MD5 deprecation warning fires only once per process.
+_md5_warning_issued: bool = False
+
 HashAlgorithm = Literal["md5", "sha256"]
 
-# Hash function lookup table for efficient dispatch
+# Hash function lookup table for efficient dispatch.
+# MD5 is retained solely for backward compatibility with existing deployments
+# that persist MD5-derived values. It is deprecated; prefer SHA-256.
 _HASH_FUNCTIONS: dict[str, Callable[[bytes], str]] = {
     "sha256": lambda data: hashlib.sha256(data).hexdigest(),
     "md5": lambda data: hashlib.md5(data).hexdigest(),  # noqa: S324
 }
+
+
+def _warn_if_md5(algorithm: str) -> None:
+    """Emit a one-time DeprecationWarning when MD5 hashing is requested."""
+    global _md5_warning_issued  # noqa: PLW0603
+    if algorithm == "md5" and not _md5_warning_issued:
+        _md5_warning_issued = True
+        warnings.warn(
+            "MD5 hashing is deprecated due to CWE-327 (use of a broken "
+            "cryptographic algorithm). It is retained for backward compatibility "
+            "only. Migrate to SHA-256 by setting HASH_ALGORITHM='sha256' in "
+            "your Superset configuration.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
 
 
 def get_hash_algorithm() -> HashAlgorithm:
@@ -49,6 +70,12 @@ def hash_from_str(val: str, algorithm: Optional[HashAlgorithm] = None) -> str:
     """
     Generate a hash from a string using the configured or specified algorithm.
 
+    .. deprecated:: MD5
+        MD5 support is retained for backward compatibility with deployments
+        that persist MD5-derived hashes. It is deprecated and will emit a
+        ``DeprecationWarning`` on first use. New code should default to
+        SHA-256 (``HASH_ALGORITHM = 'sha256'``).
+
     Args:
         val: String to hash
         algorithm: Hash algorithm to use (defaults to configured algorithm)
@@ -59,11 +86,13 @@ def hash_from_str(val: str, algorithm: Optional[HashAlgorithm] = None) -> str:
     Examples:
         >>> hash_from_str("test")  # Uses configured algorithm
         '9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08'
-        >>> hash_from_str("test", algorithm="md5")  # Force MD5
+        >>> hash_from_str("test", algorithm="md5")  # Force MD5 (deprecated)
         '098f6bcd4621d373cade4e832627b4f6'
     """
     if algorithm is None:
         algorithm = get_hash_algorithm()
+
+    _warn_if_md5(algorithm)
 
     hash_func = _HASH_FUNCTIONS.get(algorithm)
     if hash_func is None:
@@ -80,6 +109,12 @@ def hash_from_dict(
 ) -> str:
     """
     Generate a hash from a dictionary using the configured or specified algorithm.
+
+    .. deprecated:: MD5
+        MD5 support is retained for backward compatibility with deployments
+        that persist MD5-derived hashes. It is deprecated and will emit a
+        ``DeprecationWarning`` on first use. New code should default to
+        SHA-256 (``HASH_ALGORITHM = 'sha256'``).
 
     Args:
         obj: Dictionary to hash
